@@ -2955,6 +2955,12 @@ def update_leverage_targets(hospital, yr):
     return header, year_label(yr) + " star rating: " + str(star), options, star + 1
 
 
+# Shown with every improvement path (Improvement path pop-up and part 6 of the Explain pop-up)
+PATH_DISCLAIMER = ("This path is a starting point, not a plan. It comes from patterns in national data and cannot "
+                   "replace the clinical and operational insight of the hospital's own experts, who should review "
+                   "and adjust it.")
+
+
 @callback(
     Output("min-pct-lev-label", "children"),
     Input("target-star-lev", "value"),
@@ -3006,6 +3012,7 @@ def update_leverage_path(n_clicks, hospital, yr, target, min_pct):
                " (largest gain in percentile rank: " + str(res['max_gain']) + " points). " + res['note'])
     columns = [{'id': c, 'name': c} for c in rows[0].keys()]
     store = {'hospital': hospital, 'yr': yr, 'target': target, 'targets': res['targets'], 'min_pct': min_pct}
+    summary = [summary, html.P(PATH_DISCLAIMER, style={'fontSize': 14, 'fontStyle': 'italic', 'margin-top': '8px'})]
     return summary, rows, columns, store, ''
 
 
@@ -3798,7 +3805,6 @@ def _explain_part6(hospital, path, cur_yr):
     sentences = _part6_summary(path)
     if res['note']:
         sentences.append(res['note'])
-    sentences.append("The Improvement path pop-up can confirm this path with the what-if engine.")
     out.append(html.P(" ".join(sentences)))
     data = []
     for r in res['rows']:
@@ -3807,6 +3813,7 @@ def _explain_part6(hospital, path, cur_yr):
         row.update({c: v for c, v in r.items() if c not in ('Measure-ID', 'Measure Name')})
         data.append(row)
     out.append(_report_table(data, height=PART6_TABLE_SCROLL_HEIGHT, export=True))
+    out.append(html.P(PATH_DISCLAIMER, style={'fontSize': 14, 'fontStyle': 'italic', 'margin-top': '15px'}))
     return out
 
 
