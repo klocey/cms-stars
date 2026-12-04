@@ -1275,6 +1275,8 @@ def create_layout(app):
                                 html.Div(id="explain-part4"),
                                 # Part 5: new national baseline for infection measures
                                 html.Div(id="explain-part5"),
+                                # Part 6: path to improvement
+                                html.Div(id="explain-part6"),
                             ],
                             style={'width': '100%', 'background-color': '#303030'},  # dark theme
                         ),
@@ -1327,23 +1329,39 @@ def create_layout(app):
                         html.Div(
                             children=[
                                 html.H5(id="leverage-header", style={'color': 'white'}),
-                                dcc.Markdown(
-                                    "**Choose a target star rating and click FIND PATH.** The app finds a balanced set of "
-                                    "measure improvements that would reach it: similar-sized moves spread across measures, "
-                                    "starting with those that help the score most and that are supported by evidence.\n"
-                                    "* **Size of a move:** the larger of its percentile gain and its change in standard "
-                                    "deviations (1 SD = 34 percentile points), so moves into the extremes count as large. Each "
-                                    "move is at least 5 points and at most 33, or up to 50 where the hospital has held that "
-                                    "percentile before.\n"
-                                    "* The path uses as few measures as it can while keeping moves to about 20 points, and at "
-                                    "most 10 measures unless more are needed.\n"
-                                    "* **Evidence (realistic room)** comes from three references, each shown in this year's "
-                                    "values: the hospital's best standing (percentile) in any year so far; what similar "
-                                    "hospitals (same type, ownership and size) typically achieve; and the standing that the "
-                                    "better-performing 10% of hospitals starting near the same level reached one year later.\n"
-                                    "* Every target is a value hospitals actually reported this year. Click CONFIRM WITH THE "
-                                    "WHAT-IF ENGINE to recompute the star rating with the full methodology (this takes a few seconds).",
-                                    style={'color': 'white'}),
+                                html.Div([
+                                    html.B("Choose a target star rating and a minimum percentile, and click FIND PATH."),
+                                    html.Br(),
+                                    "The app finds a set of measure improvements that would reach the target, spread evenly "
+                                    "across measures and starting with the measures that raise the summary score most.",
+                                    html.Ul([
+                                        html.Li([html.B("Minimum percentile"), " (10 to 100): the path aims for a summary "
+                                                 "score at or above this percentile among the hospitals in the same peer "
+                                                 "group that hold the target star rating."]),
+                                        html.Li([html.B("Realistic improvements only:"), " no target goes beyond what the "
+                                                 "hospital itself, similar hospitals, and past improvers show is possible. ",
+                                                 html.Span("Methodology", id="lev-method-realistic",
+                                                           style={'fontSize': 14, 'cursor': 'help', 'color': '#d9d9d9',
+                                                                  'text-decoration': 'underline dotted'})]),
+                                        html.Li("The path uses as few measures as it can while keeping each improvement to "
+                                                "about 25 points in percentile rank, and at most 10 measures unless more are "
+                                                "needed."),
+                                        html.Li("Every target is a value hospitals actually reported this year. Click CONFIRM "
+                                                "WITH THE WHAT-IF ENGINE to recompute the star rating with the full "
+                                                "methodology (this takes a few seconds)."),
+                                    ], style={'margin-top': '10px'}),
+                                    # Methodology note for "Realistic improvements only" (same style as the Explain pop-up)
+                                    dbc.Tooltip(html.Div(
+                                        "Each target stays within two limits. First, it is no better than the hospital's own "
+                                        "best percentile rank on the measure in any year so far (Historic best) or the score "
+                                        "typical of hospitals with the same type, ownership and number of beds, whichever is "
+                                        "higher. Second, it is no better than the rank that the top 10% of hospitals starting "
+                                        "within 10 percentile points of the hospital's rank reached one year later, in past "
+                                        "years of data. A measure is not changed when fewer than 30 hospitals started that "
+                                        "close to the hospital's rank.",
+                                        style={'textAlign': 'justify'}),
+                                        target="lev-method-realistic", placement='left'),
+                                ], style={'color': 'white'}),
                                 html.Hr(),
                                 html.B(id="leverage-current", style={'fontSize': 16, 'color': 'white'}),
                                 html.Br(),
@@ -1366,6 +1384,21 @@ def create_layout(app):
                                     style={'min-width': '200px', 'display': 'inline-block',
                                            'verticalAlign': 'top', 'margin-left': '2%'},
                                 ),
+                                html.Span("Minimum percentile among hospitals with the target rating:",
+                                          id="min-pct-lev-label",   # set to the chosen target in app_callbacks.py
+                                          style={'color': 'white', 'display': 'inline-block', 'verticalAlign': 'top',
+                                                 'lineHeight': '36px', 'margin-left': '2%'}),
+                                dcc.Input(
+                                    id="min-pct-lev",
+                                    type="number",
+                                    min=10, max=100, step=1,
+                                    value=10,
+                                    debounce=True,
+                                    style={'width': '80px', 'height': '36px', 'display': 'inline-block',
+                                           'verticalAlign': 'top', 'margin-left': '8px', 'textAlign': 'center',
+                                           'backgroundColor': '#595959', 'color': 'white',
+                                           'border': '1px solid #737373', 'borderRadius': '4px'},
+                                ),
                                 dbc.Button("Find path",
                                            id="leverage-run",
                                            n_clicks=0,
@@ -1382,13 +1415,14 @@ def create_layout(app):
                                         html.Div(id="leverage-summary", style={'fontSize': 15, 'margin-bottom': '10px', 'color': 'white'}),
                                         dash_table.DataTable(
                                             id="leverage-table",
+                                            export_format="csv",
                                             style_header={'backgroundColor': '#262626', 'color': 'white', 'fontWeight': 'bold',
                                                           'border': '1px solid #696969'},   # dark theme (same colors as DARK_TABLE_STYLE in app_callbacks.py)
                                             style_data={'backgroundColor': '#4d4d4d', 'color': 'white', 'border': '1px solid #696969'},
                                             page_action='none',
                                             fixed_rows={'headers': True},
                                             style_table={'overflowY': 'auto', 'overflowX': 'auto',
-                                                         'maxHeight': '60vh', 'minWidth': '100%'},
+                                                         'maxHeight': '90vh', 'minWidth': '100%'},
                                             style_cell={'padding': '10px', 'whiteSpace': 'normal',
                                                         'textAlign': 'center', 'minWidth': '100px',
                                                         'width': '140px', 'maxWidth': '300px'},

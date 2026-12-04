@@ -37,6 +37,18 @@ from app_data import (
 )
 
 
+# Measures for which a lower raw value is better (all years). Used to color raw-score
+# deltas and to invert raw-score percentiles in "Examine individual measures".
+LOWER_IS_BETTER = {
+    'MORT_30_AMI', 'MORT_30_CABG', 'MORT_30_COPD', 'MORT_30_HF', 'MORT_30_PN', 'MORT_30_STK',
+    'PSI_4_SURG_COMP', 'COMP_HIP_KNEE', 'HAI_1', 'HAI_2', 'HAI_3', 'HAI_4', 'HAI_5', 'HAI_6',
+    'PSI_90_SAFETY', 'EDAC_30_AMI', 'EDAC_30_HF', 'EDAC_30_PN', 'OP_32', 'READM_30_CABG',
+    'READM_30_COPD', 'READM_30_HIP_KNEE', 'Hybrid_HWR', 'Hybrid_HWM', 'OP_35_ADM', 'OP_35_ED',
+    'OP_36', 'OP_22', 'OP_18B', 'OP_8', 'OP_10', 'OP_13', 'SAFE_USE_OF_OPIOIDS',
+    'READM_30_HOSP_WIDE', 'PC_01', 'ED_2B',
+}
+
+
 # ---------------------------------------------------------------------------
 # Layout geometry for the measure time-series figure.
 #
@@ -1436,7 +1448,11 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
             hosp_scors_LY.append(i_score)
             ls = [x for x in ls if x == x]
             
-            perc = round(percentileofscore(ls, i_score, nan_policy='omit'), 1)
+            if score_type == 'Raw scores' and m in LOWER_IS_BETTER:
+                # lower is better: rank the negated values, so a higher percentile is better
+                perc = round(percentileofscore([-x for x in ls], -i_score, nan_policy='omit'), 1)
+            else:
+                perc = round(percentileofscore(ls, i_score, nan_policy='omit'), 1)
             hosp_percs_LY.append(perc)
             
             ls2 = features.feature_dict[domain + ' labels']
@@ -1500,7 +1516,10 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
                 hosp_scors_PY.append(i_score)
                 ls = [x for x in ls if x == x]
                 
-                perc = round(percentileofscore(ls, i_score, nan_policy='omit'), 1)
+                if score_type == 'Raw scores' and m in LOWER_IS_BETTER:
+                    perc = round(percentileofscore([-x for x in ls], -i_score, nan_policy='omit'), 1)
+                else:
+                    perc = round(percentileofscore(ls, i_score, nan_policy='omit'), 1)
                 hosp_percs_PY.append(perc)
                 
                 ls2 = features.feature_dict[domain + ' labels']
@@ -1604,6 +1623,20 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
             ) 
     
     else:
+        # Raw scores: green = improved, red = worsened. Percentiles are already inverted for
+        # lower-is-better measures, so a rise is always better; a delta value is better when
+        # it rises, except for lower-is-better measures (rows found by their label).
+        def _color(col, cond, color, label=None):
+            q = '{' + col + '} ' + cond
+            if label is not None:
+                q = '{Measure} = "' + label + '" && ' + q
+            return {'if': {'column_id': col, 'filter_query': q}, 'backgroundColor': color, 'color': 'white'}
+        raw_colors = [_color(c, '> 0', 'green') for c in ('Delta value', 'Delta percentile')]
+        raw_colors += [_color(c, '< 0', 'red') for c in ('Delta value', 'Delta percentile')]
+        labels = features.feature_dict[domain + ' labels']
+        for lab in sorted({lab for m, lab in zip(measure_ls, labels) if m in LOWER_IS_BETTER}):
+            raw_colors += [_color('Delta value', '> 0', 'red', lab), _color('Delta value', '< 0', 'green', lab)]
+
         dashT = dash_table.DataTable(
             **DARK_TABLE_STYLE,   # dark theme of the "Examine individual measures" pop-up
             data=df_table.to_dict('records'), columns=[{'id': c, 'name': c} for c in df_table.columns],
@@ -1618,7 +1651,8 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
                          'width': '30%'},
                         #{'if': {'column_id': 'Region'},
                         # 'width': '30%'},
-                    ]
+                    ],
+            style_data_conditional=raw_colors,
             ) 
             
     name1 = str(name) 
@@ -1658,8 +1692,8 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
                 txt += " and in group " + str(int(grp_LY)) + numD_LY + " in " + str(yr1) + ". "
         
         if score_type == 'Raw scores':
-            txt += " Delta's are not color-coded because, unlike standardized scores, greater deltas for raw scores "
-            txt += "do not necessarily imply improvement."
+            txt += " Delta's are color-coded (green = improved; red = worsened). For measures where a lower value "
+            txt += "is better, percentiles are inverted, so a higher percentile is always better."
         
         else:
             txt += "Delta's are color-coded (green = improved; red = worsened)."
@@ -2653,6 +2687,7 @@ def update_whatif_table(hospital, n_clicks, yr):
         'OP_35_ADM', 'OP_35_ED', 'OP_36', 'OP_22',
         'OP_18B', 'OP_8', 'OP_10','OP_13', 
         'SAFE_USE_OF_OPIOIDS',
+        'READM_30_HOSP_WIDE', 'PC_01', 'ED_2B',
         ]
     
     if yr == 2027:
@@ -2670,6 +2705,7 @@ def update_whatif_table(hospital, n_clicks, yr):
             'OP_10',
             #'OP_13', 
             'SAFE_USE_OF_OPIOIDS',
+            'READM_30_HOSP_WIDE', 'PC_01', 'ED_2B',
             ]
         
     domains.extend(['Timely & Effective Care']*len(m5))
@@ -2920,6 +2956,17 @@ def update_leverage_targets(hospital, yr):
 
 
 @callback(
+    Output("min-pct-lev-label", "children"),
+    Input("target-star-lev", "value"),
+)
+def update_min_pct_label(target):
+    """Label of the minimum-percentile box, naming the chosen target rating."""
+    if target is None:
+        return "Minimum percentile among hospitals with the target rating:"
+    return "Minimum percentile among hospitals with a " + str(target) + " star rating:"
+
+
+@callback(
     Output("leverage-summary", "children"),
     Output("leverage-table", "data"),
     Output("leverage-table", "columns"),
@@ -2929,29 +2976,36 @@ def update_leverage_targets(hospital, yr):
     Input("hospital-select1b", "value"),
     Input("year-select-lev", "value"),
     Input("target-star-lev", "value"),
+    Input("min-pct-lev", "value"),
     prevent_initial_call=True,
 )
-def update_leverage_path(n_clicks, hospital, yr, target):
-    """Find the path when FIND PATH is clicked; a new hospital, year or target clears the old one."""
+def update_leverage_path(n_clicks, hospital, yr, target, min_pct):
+    """Find the path when FIND PATH is clicked; a new hospital, year, target or minimum
+    percentile clears the old one."""
     if ctx.triggered_id != "leverage-run":
         return '', [], [], None, ''
     if not hospital or yr is None or target is None:
         return 'Choose a target star rating first.', [], [], None, ''
+    if min_pct is None or not 10 <= min_pct <= 100 or min_pct != int(min_pct):
+        return 'Choose a minimum percentile: a whole number from 10 to 100.', [], [], None, ''
+    min_pct = int(min_pct)
     if not facility_id(hospital):
         return 'The improvement path is not available for ' + hospital + '.', [], [], None, ''
     data, columns, _, msg = update_whatif_table(hospital, None, yr)
     if msg:
         return msg, [], [], None, ''
     pnum = facility_id(hospital)
-    res = leverage.find_path(hospital, pnum, yr, target, data)
+    res = leverage.find_path(hospital, pnum, yr, target, data, min_pct=min_pct)
     if not res['ok']:
         return res['message'], [], [], None, ''
     rows = res['rows']
-    summary = ("To reach " + str(res['reached']) + " stars for " + year_label(yr) + ", this path changes " +
+    summary = ("To reach " + str(res['reached']) + " stars for " + year_label(yr) + ", at or above the " +
+               _ordinal(min_pct) + " percentile of " + str(res['reached']) + "-Star, group " + str(res['grp']) +
+               " hospitals, this path changes " +
                str(len(rows)) + (" measure" if len(rows) == 1 else " measures") +
-               " (largest move: " + str(res['max_gain']) + " points). " + res['note'])
+               " (largest gain in percentile rank: " + str(res['max_gain']) + " points). " + res['note'])
     columns = [{'id': c, 'name': c} for c in rows[0].keys()]
-    store = {'hospital': hospital, 'yr': yr, 'target': target, 'targets': res['targets']}
+    store = {'hospital': hospital, 'yr': yr, 'target': target, 'targets': res['targets'], 'min_pct': min_pct}
     return summary, rows, columns, store, ''
 
 
@@ -2975,19 +3029,22 @@ def confirm_leverage_path(n_clicks, store, filtered_hospitals):
     res = update_whatif_analysis(n_clicks, data, columns, store['hospital'], filtered_hospitals or [], store['yr'])
     star_txt, score_txt = str(res[0]), str(res[1])
     found = re.match(r'\s*([0-9.]+)\s*Star', star_txt)
-    verdict = ''
-    if found:
-        verdict = (" The target of " + str(store['target']) + " stars is " +
-                   ("reached." if float(found.group(1)) >= store['target'] else "not reached."))
     # Percentile among peers, from the what-if engine's result (e.g., "29.0 percentile of 4 Star
     # group 3 hospitals"), shown as "29th percentile of 4-Star, group 3 hospitals"
-    peer_txt = ''
+    peer_txt, pct = '', None
     pf = re.match(r'\s*([0-9.]+) percentile of ([0-9.]+) Star group (\d+) hospitals', str(res[3]))
     if pf:
         pct = int(float(pf.group(1)) + 0.5)
-        suffix = 'th' if pct % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(pct % 10, 'th')
-        peer_txt = (", " + str(pct) + suffix + " percentile of " + str(int(float(pf.group(2)))) +
+        peer_txt = (", " + _ordinal(pct) + " percentile of " + str(int(float(pf.group(2)))) +
                     "-Star, group " + pf.group(3) + " hospitals")
+    verdict = ''
+    if found:
+        star, min_pct = float(found.group(1)), store.get('min_pct')
+        # reached: a higher rating than the target, or the target rating at or above the minimum percentile
+        ok = star > store['target'] or (star == store['target'] and (not min_pct or (pct is not None and pct >= min_pct)))
+        verdict = (" The target of " + str(store['target']) + " stars" +
+                   (" at or above the " + _ordinal(min_pct) + " percentile" if min_pct else "") +
+                   " is " + ("reached." if ok else "not reached."))
     return "What-if engine result: " + star_txt + ", " + score_txt + peer_txt + "." + verdict
 
 
@@ -3071,16 +3128,20 @@ def _executive_summary(res, pnum, cur_yr):
 
 REPORT_TABLE_MAX_ROWS = 5         # more rows than this -> table scrolls vertically
 REPORT_TABLE_SCROLL_HEIGHT = '350px'   # height of a scrolling table (about 5 rows); tune by eye
+PART3_TABLE_SCROLL_HEIGHT = '700px'    # part 3 (volume and chance) table: twice the usual height
+PART6_TABLE_SCROLL_HEIGHT = '700px'    # part 6 (path to improvement) table: twice the usual height
 
 
-def _report_table(data, conditional=None):
+def _report_table(data, conditional=None, scroll=True, height=REPORT_TABLE_SCROLL_HEIGHT, export=False):
     """Table for the Explain report. With more than REPORT_TABLE_MAX_ROWS rows it scrolls
-    vertically, with the column labels frozen at the top. The labels are frozen with CSS
+    vertically, with the column labels frozen at the top (unless scroll=False, which shows
+    every row without scrolling). `height` is the height of a scrolling table. export=True adds
+    an Export (CSV) button. The labels are frozen with CSS
     (position: sticky) rather than Dash's fixed_rows, which makes tables with wrapped,
     uneven rows jump when scrolled to the bottom."""
     extra = {}
-    if len(data) > REPORT_TABLE_MAX_ROWS:
-        extra = dict(style_table={'maxHeight': REPORT_TABLE_SCROLL_HEIGHT, 'overflowY': 'auto'},
+    if scroll and len(data) > REPORT_TABLE_MAX_ROWS:
+        extra = dict(style_table={'maxHeight': height, 'overflowY': 'auto'},
                      css=[{'selector': 'th', 'rule': 'position: sticky; top: 0; z-index: 2;'}])
     return dash_table.DataTable(
         data=data,
@@ -3089,6 +3150,7 @@ def _report_table(data, conditional=None):
         style_data_conditional=conditional or [],
         **DARK_TABLE_STYLE,
         **extra,
+        **({'export_format': 'csv'} if export else {}),
     )
 
 
@@ -3322,16 +3384,20 @@ def _explain_part2(rows, prev_yr, cur_yr, worsened, pnum):
 
     def pct(v):
         return int(round(v)) if pd.notna(v) else 'none'
+
+    # Rows grouped by domain, in the order of explain.DOMAINS
+    domain_order = {d: i for i, d in enumerate(explain.DOMAINS)}
     data = [{'Measure': r['label'], 'Domain': r['domain'],
              'Average standardized score, ' + str(int(main_df['Release year'].min())) + '–' + prev_lab: round(r['average'], 2),
              'National percentile on the measure, ' + prev_lab: pct(r['nat_prev']),
              'National percentile on the measure, ' + cur_lab: pct(r['nat_cur']),
              'Domain percentile with its ' + prev_lab + ' score': pct(r['pct_kept']),
              'Domain percentile with its ' + cur_lab + ' score': pct(r['pct_actual']),
-             'Hurt or Helped': 'Hurt' if worsened else 'Helped'} for r in rows]
+             'Hurt or Helped': 'Hurt' if worsened else 'Helped'}
+            for r in sorted(rows, key=lambda r: domain_order.get(r['domain'], len(domain_order)))]
     # Both national-percentile columns share the 0-100 range, so their colors are comparable
     nat_cols = ['National percentile on the measure, ' + prev_lab, 'National percentile on the measure, ' + cur_lab]
-    out.append(_report_table(data, _range_colors(data, nat_cols, 0, 100)))
+    out.append(_report_table(data, _range_colors(data, nat_cols, 0, 100), scroll=False))
     out.append(html.P("National percentile on the measure: the hospital's percentile on that measure among "
                       "all hospitals with a score on it that year. "
                       "Domain percentile: the hospital's percentile in the measure's domain in " + cur_lab +
@@ -3463,9 +3529,10 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
     if not rows:
         return out
 
-    order = {True: 0, False: 1, None: 2}
+    # Largest absolute change in standardized score first; rows without a change (n/a) last
     data, changes = [], []
-    for r in sorted(rows, key=lambda r: order[r['within']]):
+    for r in sorted(rows, key=lambda r: (r['within'] is None,
+                                         -abs(r['change']) if r['within'] is not None else 0)):
         has = r['within'] is not None
         changes.append(r['change'] if has else None)
         data.append({'Measure': r['label'],
@@ -3475,7 +3542,8 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
                      'Change in standardized score': f"{r['change']:+.2f}" if has else 'n/a',
                      'Normal range, similar volume': f"{r['lo']:+.2f} to {r['hi']:+.2f}" if has else 'n/a',
                      'Within normal range?': {True: 'Yes', False: 'No', None: 'n/a'}[r['within']]})
-    out.append(_report_table(data, _change_colors(changes, 'Change in standardized score')))
+    out.append(_report_table(data, _change_colors(changes, 'Change in standardized score'),
+                             height=PART3_TABLE_SCROLL_HEIGHT))
     out.append(html.P("Normal range: the middle 95% of changes in standardized score from " + prev_lab + " to " +
                       cur_lab + " among hospitals with similar " + cur_lab + " volume. Hospitals reporting the "
                       "measure are ordered by " + cur_lab + " volume and split into equal-sized groups, one per 50 "
@@ -3680,6 +3748,68 @@ def _explain_part5(hospital, res, prev_yr, cur_yr):
     return out
 
 
+PATH_NEXT_STAR_PCT = 50      # below 5 stars: aim for this percentile of the next star up
+PATH_FIVE_STAR_LOW = 50      # 5 stars below this percentile of 5-star hospitals: a path is shown ...
+PATH_FIVE_STAR_PCT = 90      # ... aiming for this percentile of 5-star hospitals
+
+
+def _part6_path(hospital, pnum, cur_yr):
+    """Path to improvement for part 6, or None when no path is to be shown (no star rating from
+    the what-if engine, or 5 stars at or above PATH_FIVE_STAR_LOW percent of 5-star peers).
+    Returns (goal text, find_path result)."""
+    star, grp, pct = leverage.engine_peer_percentile(pnum, cur_yr)
+    if star is None or cur_yr not in leverage.WHATIF_DATA:
+        return None
+    if star < 5:
+        target, min_pct = star + 1, PATH_NEXT_STAR_PCT
+    elif pct < PATH_FIVE_STAR_LOW:
+        target, min_pct = 5, PATH_FIVE_STAR_PCT
+    else:
+        return None
+    data, columns, _, msg = update_whatif_table(hospital, None, cur_yr)
+    if msg:
+        return None
+    res = leverage.find_path(hospital, pnum, cur_yr, target, data, min_pct=min_pct)
+    reached = res.get('reached', target)
+    goal = ("the " + _ordinal(min_pct) + " percentile of " + str(reached) + " star (group " + str(grp) +
+            ") hospitals")
+    return goal, res
+
+
+def _part6_summary(path):
+    goal, res = path
+    if not res['ok']:
+        return [res['message']]
+    k = len(res['rows'])
+    top = int(np.ceil(res['max_gain'] - 1e-9))   # rounded up, so "none greater than" holds
+    if k == 1:
+        lead = "An improvement in 1 measure (no greater than " + str(top) + " percentile points)"
+    else:
+        lead = "Improvements in " + str(k) + " measures (none greater than " + str(top) + " percentile points)"
+    return [lead + " may allow the hospital to reach " + goal + "."]
+
+
+def _explain_part6(hospital, path, cur_yr):
+    """Report section for part 6: a path to improvement (from the Improvement path's method)."""
+    goal, res = path
+    out = [html.H5("6. Path to Improvement", style={'color': 'white'})]
+    if not res['ok']:
+        return out + [html.P(res['message'])]
+    sentences = _part6_summary(path)
+    if res['note']:
+        sentences.append(res['note'])
+    sentences.append("The Improvement path pop-up can confirm this path with the what-if engine.")
+    out.append(html.P(" ".join(sentences)))
+    data = []
+    for r in res['rows']:
+        m = r['Measure-ID']
+        row = {'Measure': explain.MEASURE_INFO[m][0] if m in explain.MEASURE_INFO else r['Measure Name']}
+        row.update({c: v for c, v in r.items() if c not in ('Measure-ID', 'Measure Name')})
+        data.append(row)
+    out.append(_report_table(data, height=PART6_TABLE_SCROLL_HEIGHT, export=True))
+    return out
+
+
 def _summary_li(item):
     """Executive-summary list item: a sentence, or (sentence, [sentences]) with the
     sentences as bullets under it."""
@@ -3702,6 +3832,8 @@ def _summary_li(item):
     Output("explain-part4", "style"),
     Output("explain-part5", "children"),
     Output("explain-part5", "style"),
+    Output("explain-part6", "children"),
+    Output("explain-part6", "style"),
     Input("hospital-select1b", "value"),
 )
 def update_explain_status(hospital):
@@ -3722,7 +3854,7 @@ def update_explain_status(hospital):
     missing = [_yl(y) for y, v in [(prev_yr, prev), (cur_yr, cur)] if pd.isna(v)]
     if missing:
         return header, (hospital + " has no summary score for " + " or ".join(missing) +
-                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden, [], hidden, [], hidden
+                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden, [], hidden, [], hidden, [], hidden
 
     change = cur - prev
     if change > 0:
@@ -3747,7 +3879,8 @@ def update_explain_status(hospital):
               2: "Retired and new measures",
               3: "Volume (denominators) and chance",
               4: "Safety of Care star reduction",
-              5: "New baseline for infection measures"}
+              5: "New baseline for infection measures",
+              6: "Path to Improvement"}
     summary = {}
     # Part 1 (worsening or improvement of measures used in both years) and part 3 (volume and
     # chance) are shown only when the summary score changed
@@ -3780,11 +3913,18 @@ def update_explain_status(hospital):
         if res5['rows']:
             summary[5] = _part5_summary(res5)
             part5, part5_style = _explain_part5(hospital, res5, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
+    # Part 6 (path to improvement): below 5 stars, to the 50th percentile of the next star up;
+    # 5 stars below the 50th percentile of 5-star peers, to their 90th percentile; otherwise not shown
+    part6, part6_style = [], hidden
+    path = _part6_path(hospital, pnum, cur_yr)
+    if path is not None:
+        summary[6] = _part6_summary(path)
+        part6, part6_style = _explain_part6(hospital, path, cur_yr), EXPLAIN_SECTION_STYLE
     status += [html.H6("Summary", style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'}),
                html.Ol([html.Li([html.B(titles[k]), html.Ol([html.Li(t) for t in summary[k]], type='a')], value=str(k))   # Dash wants the number as text
                         for k in sorted(summary) if summary[k]])]
     return (header, status, part1, part1_style, part2, EXPLAIN_SECTION_STYLE,
-            part3, part3_style, part4, EXPLAIN_SECTION_STYLE, part5, part5_style)
+            part3, part3_style, part4, EXPLAIN_SECTION_STYLE, part5, part5_style, part6, part6_style)
 
 
 # "Download report (HTML)" in the Explain pop-up: saves the pop-up's contents as a

@@ -15,6 +15,8 @@ window.dash_clientside = Object.assign({}, window.dash_clientside, {
             var clone = body.cloneNode(true);
             var btn = clone.querySelector('#dl-explain');
             if (btn) { btn.remove(); }
+            // Table Export buttons don't work in the saved file: leave them out
+            clone.querySelectorAll('button.export').forEach(function (el) { el.remove(); });
             // Methodology labels: the note is kept in data-tip; show it on hover (CSS below)
             clone.querySelectorAll('[data-tip]').forEach(function (el) {
                 el.classList.add('rpt-tip');

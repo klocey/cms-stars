@@ -149,6 +149,10 @@
     background-color: #8c8c8c;
     border-color: #00b27f;
 }
+/* Table Export buttons: light text on the dark theme (same grey as .custom-button2) */
+.export {
+    color: #e6e6e6 !important;
+}
 .export:hover {
     border: 1px solid #2a8cff !important; 
 }

@@ -16,18 +16,21 @@ How it works
   50 where the hospital has held that percentile before. Targets are values hospitals
   actually reported that year, so they are on the reporting grid and possible.
 - Balance with priority: the path minimizes the largest move, using as few measures as
-  keep every move within about 20 points (at most 10 measures, widening to 15, 20, ...
+  keep every move within about 25 points (at most 10 measures, widening to 15, 20, ...
   only if needed); measures that help the summary score most are picked first.
 - Evidence (realistic room) comes from three references, each worked out in
   percentiles within each year and expressed in the chosen year's values: the
   hospital's best standing in any year so far; what similar hospitals (same type,
   ownership and size) typically achieve (median regression); and the standing the
   better-performing 10% of hospitals starting near the same level reached one year
-  later. Paths use only supported moves when possible.
+  later. Paths use only moves within this realistic room.
 - Star cutoffs and the Safety of Care bottom-quarter line come from the what-if
   engine's own results for the unchanged data (cached per year), since paths are
   confirmed with the engine. If the target can't be reached within the limits, the
   closest reachable rating is shown.
+- Minimum percentile (chosen by the user, 10-100): the path also aims at or above this
+  percentile of summary scores among the hospitals in the same peer group that the
+  engine rates at the target star rating, computed as the what-if engine reports it.
 
 Self-checks: the hospital's summary score is rebuilt from its measures; if it does
 not match the stored score (for example because the domain measure lists below no
@@ -50,7 +53,7 @@ WHATIF_DATA = {2026: what_if_df_2026, 2027: what_if_df_2027}
 MIN_PCT_GAIN = 5.0   # each change moves the hospital at least 5 percentile points
 SOFT_MAX_GAIN = 33.0 # no measure moves more than 33 points without evidence
 HARD_MAX_GAIN = 50.0 # ... and never more than 50 points (evidence: the hospital has held that percentile before)
-MODERATE_GAIN = 20.0 # use the fewest measures that keep every move within about 20 points
+MODERATE_GAIN = 25.0 # use the fewest measures that keep every move within about 25 points
 SD_POINTS = 34.1     # size of a move: the larger of its percentile gain and its size in SDs x 34.1
                      # (1 SD = 34.1 percentile points at the middle of a bell curve), so that moves in
                      # the tails, where few percentile points hide large changes, count as large
@@ -268,14 +271,37 @@ def warm_up():
 # ----------------------------------------------------------------------------
 # The path for one hospital
 # ----------------------------------------------------------------------------
+def _ordinal(k):
+    """1 -> '1st', 22 -> '22nd', 13 -> '13th'."""
+    return str(k) + ('th' if k % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th'))
+
+
+def engine_peer_percentile(pnum, yr):
+    """(star, peer group, percentile) of the hospital in the what-if engine's results for the unchanged
+    data: the percentile of its summary score among the hospitals in its peer group with the same star
+    rating, as the what-if engine reports it. (None, None, None) if the engine gives it no star."""
+    from scipy.stats import percentileofscore
+    base = _engine_baseline(yr)
+    row = base[base['PROVIDER_ID'] == pnum]
+    if row.empty or pd.isna(row['star'].iloc[0]):
+        return None, None, None
+    star, grp, score = int(row['star'].iloc[0]), int(row['grp'].iloc[0]), float(row['summary_score'].iloc[0])
+    peers = base.loc[(base['grp'] == grp) & (base['star'] == star), 'summary_score']
+    return star, grp, float(percentileofscore(peers, score, nan_policy='omit'))
+
+
 def _message(text):
     return {'ok': False, 'message': text, 'rows': [], 'targets': {}}
 
 
-def find_path(hospital, pnum, yr, target, table_rows):
+def find_path(hospital, pnum, yr, target, table_rows, min_pct=None):
     """Path of least resistance for one hospital.
     table_rows: rows of the app's what-if table for this hospital and year (they supply
-    the measures users can edit, their names, and whether higher is better)."""
+    the measures users can edit, their names, and whether higher is better).
+    min_pct: the lowest percentile of summary scores the path should reach among the hospitals
+    in the hospital's peer group with the target star rating (None: just past the cutoff).
+    With min_pct, the target may equal the engine's current rating when the hospital is below
+    min_pct within it (a higher standing at the same rating)."""
     signs_key = tuple(sorted((r['Measure-ID'], 1 if r['Higher is better'] == 'Yes' else -1) for r in table_rows))
     B = _year_basis(yr, signs_key)
     meas, sign, dom_of, mu, sd, Z = B['meas'], B['sign'], B['dom_of'], B['mu'], B['sd'], B['Z']
@@ -290,8 +316,6 @@ def find_path(hospital, pnum, yr, target, table_rows):
     if pd.isna(H['star']):
         return _message(hospital + ' did not receive a star rating for ' + str(yr) + '.')
     current = int(H['star'])
-    if target <= current:
-        return _message('Choose a target above the current rating (' + str(current) + ' stars).')
     # Paths are confirmed with the what-if engine, so start from the engine's own rating of the unchanged
     # data. It can differ from the stored rating shown on the main page (for example, the stored 2027
     # predictions don't always reflect the Safety of Care rule that the engine applies).
@@ -299,7 +323,13 @@ def find_path(hospital, pnum, yr, target, table_rows):
     erow = erow[erow['PROVIDER_ID'] == pnum]
     engine_star = int(erow['star'].iloc[0]) if not erow.empty and pd.notna(erow['star'].iloc[0]) else current
     eng_safety = float(erow['Std_Outcomes_Safety_score'].iloc[0]) if not erow.empty else float(H['Std_Outcomes_Safety_score'])
-    if target <= engine_star:
+    if target == engine_star and min_pct:
+        start_pct = engine_peer_percentile(pnum, yr)[2]
+        if start_pct is not None and start_pct >= min_pct:
+            return _message('On the unchanged data, ' + hospital + ' is already at the ' +
+                            _ordinal(int(start_pct + 0.5)) + ' percentile of ' + str(engine_star) +
+                            '-Star hospitals in its peer group.')
+    elif target <= engine_star:
         return _message('On the unchanged data, the what-if engine already rates ' + hospital + ' at ' +
                         str(engine_star) + ' stars for ' + str(yr) + ' (the stored rating on the main page is ' +
                         str(current) + '). Choose a target above ' + str(engine_star) + ' stars.')
@@ -360,7 +390,7 @@ def find_path(hospital, pnum, yr, target, table_rows):
     z0 = np.array([zh[m] for m in items])
     L = np.array([max(0.0, max(hist_z.get(m, -np.inf), exp_z.get(m, -np.inf)) - zh[m]) for m in items])
     C = np.array([max(0.0, prec_z[m] - zh[m]) if m in prec_z else 0.0 for m in items])
-    R = np.minimum(L, C)                       # realistic room (for the "Within realistic room" flag)
+    R = np.minimum(L, C)                       # realistic room: no move goes beyond it
     a = np.array([lev(m) for m in items])      # summary-score gain per SD
     is_safety = np.array([dom_of[m] == 'Safety of Care' for m in items])
     b = np.where(is_safety, 1.0 / (max(n_dom['Safety of Care'], 1) * dom_sd['Safety of Care']), 0.0)
@@ -372,7 +402,7 @@ def find_path(hospital, pnum, yr, target, table_rows):
     # better than the current one (so every target is on the reporting grid and possible).
     # Allowed moves: at least 5 percentile points; at most 33, or up to 50 if the hospital has
     # held that percentile before (its best within-year percentile in any year so far).
-    cands_all, cands_sup = [], []
+    cands_sup = []
     for i, m in enumerate(items):
         zs = np.unique(sortedZ[i])
         zs = zs[zs > z0[i] + 1e-12]
@@ -384,7 +414,6 @@ def find_path(hospital, pnum, yr, target, table_rows):
         limit = np.where(best_pct >= p0[i] + g, HARD_MAX_GAIN, SOFT_MAX_GAIN)
         ok = (g >= MIN_PCT_GAIN) & (size <= limit)
         supported = zs <= z0[i] + R[i] + 1e-9         # within the realistic room (evidence)
-        cands_all.append((size[ok], zs[ok]))
         cands_sup.append((size[ok & supported], zs[ok & supported]))
     CUR = {}
     def use(cset):
@@ -464,15 +493,31 @@ def find_path(hospital, pnum, yr, target, table_rows):
             if below.empty or above.empty:
                 return None
             return above.min() if AIM == 'upper' else (below.max() + above.min()) / 2
+
+        def floor(s_):
+            """Lowest summary score that puts the hospital at or above min_pct among the hospitals in its
+            peer group that the engine rates s_ stars. Percentile as the what-if engine reports it
+            (scipy rank percentile, with the hospital counted in the group): with n other hospitals and
+            k of them below, it is 100 x (k + 1) / (n + 1)."""
+            if not min_pct:
+                return -np.inf
+            sc = np.sort(base.loc[(base['grp'] == int(H['cnt_grp'])) & (base['star'] == s_),
+                                  'summary_score'].dropna().values)
+            k = min(max(int(np.ceil(min_pct * (len(sc) + 1) / 100.0 - 1 - 1e-9)), 0), len(sc))
+            return -np.inf if k == 0 else float(sc[k - 1]) + MARGIN
+
+        def aim(cut, s_):
+            """Summary score to aim for: past the star cutoff `cut` and at or above min_pct of s_-star peers."""
+            return max(cut + MARGIN, floor(s_))
         options = []
         if eng_safety <= q1 and safety_penalty(yr, t):
             if cutoff(t) is not None:
-                options.append(('lift safety', max(0.0, cutoff(t) + MARGIN - H['summary_score']),
+                options.append(('lift safety', max(0.0, aim(cutoff(t), t) - H['summary_score']),
                                 q1 + SAFETY_MARGIN - eng_safety))
             if t < 5 and cutoff(t + 1) is not None:
-                options.append(('next cutoff', max(0.0, cutoff(t + 1) + MARGIN - H['summary_score']), None))
+                options.append(('next cutoff', max(0.0, aim(cutoff(t + 1), t) - H['summary_score']), None))
         elif cutoff(t) is not None:
-            options.append(('cutoff', max(0.0, cutoff(t) + MARGIN - H['summary_score']), None))
+            options.append(('cutoff', max(0.0, aim(cutoff(t), t) - H['summary_score']), None))
         best = None
         for name, G, Hs in options:
             for cap_n in MAX_MEASURES + (len(items),):
@@ -488,27 +533,22 @@ def find_path(hospital, pnum, yr, target, table_rows):
                     break
         return best
 
-    def plan_with_fallback(t):
-        use(cands_sup)
-        p = plan_for(t)
-        if p is not None:
-            return p, False
-        use(cands_all)
-        p = plan_for(t)
-        return p, p is not None
-
-    best, beyond_evidence = plan_with_fallback(target)
+    use(cands_sup)   # only moves within the realistic room
+    best = plan_for(target)
     reached = target
     if best is None:
         for t in range(target - 1, engine_star, -1):
-            best, beyond_evidence = plan_with_fallback(t)
+            best = plan_for(t)
             if best is not None:
                 reached = t
                 break
     if best is None:
-        return _message('Within these limits (at most 33 percentile points per measure, or 50 where the hospital '
-                        'has done it before), no improvement path above ' + str(engine_star) + ' stars was found for ' +
-                        hospital + ' in ' + str(yr) + '.')
+        at = (' at or above the ' + _ordinal(int(min_pct)) + ' percentile') if min_pct else ''
+        goal = ('to the ' + _ordinal(int(min_pct)) + ' percentile of ' + str(target) + '-Star hospitals in its peer group'
+                if target == engine_star else 'above ' + str(engine_star) + ' stars' + at)
+        return _message('No realistic improvement path ' + goal + ' was found for ' + hospital + ' in ' + str(yr) +
+                        ': every path would need a larger improvement on some measure than the hospital\'s own '
+                        'history, similar hospitals, or past improvers support.')
     _, name, plan = best
     if not plan:
         return _message('No measure changes are needed to reach ' + str(reached) + ' stars for ' + hospital +
@@ -536,14 +576,10 @@ def find_path(hospital, pnum, yr, target, table_rows):
             'Higher is better': 'Yes' if sign[m] > 0 else 'No',
             'Current value': round(vals['Current'], dec),
             'Target value': round(vals['Target'], dec),
+            'Historic best': None if vals['Historic best'] is None else round(vals['Historic best'], dec),
             'Percentile now': float(round(p0[i], 1)),
             'Percentile at target': float(round(pct(i, zt), 1)),
-            'Points gained': float(round(pct(i, zt) - p0[i], 1)),
-            'Size of move': float(round(max(pct(i, zt) - p0[i], SD_POINTS * (zt - z0[i])), 1)),
-            'Historic best': None if vals['Historic best'] is None else round(vals['Historic best'], dec),
-            'Similar hospitals': round(vals['Similar hospitals'], dec),
-            'Precedent': None if vals['Precedent'] is None else round(vals['Precedent'], dec),
-            'Within realistic room': 'Yes' if zt - z0[i] <= R[i] + 1e-9 else 'No',
+            'Gain in percentile rank': float(round(pct(i, zt) - p0[i], 1)),
         })
     if problems:
         return _message('Internal check failed: a value fell outside the range observed among hospitals, '
@@ -555,11 +591,9 @@ def find_path(hospital, pnum, yr, target, table_rows):
                      ' stars; the stored rating on the main page is ' + str(current) + '. This path starts from the '
                      "engine's rating, since it is confirmed with the engine.")
     if reached < target:
-        notes.append('Within these limits, ' + str(target) + ' stars could not be reached; this is the path to ' +
-                     str(reached) + ' stars, the closest reachable rating.')
-    if beyond_evidence:
-        notes.append('No path was found using only moves supported by the evidence, so some moves go beyond '
-                     'the realistic room (marked No).')
+        at = (' at or above the ' + _ordinal(int(min_pct)) + ' percentile') if min_pct else ''
+        notes.append('Within these limits, ' + str(target) + ' stars' + at + ' could not be reached; this is the '
+                     'path to ' + str(reached) + ' stars' + at + ', the closest reachable rating.')
     if name == 'lift safety':
         notes.append('This path also lifts Safety of Care out of the bottom quarter of hospitals; '
                      'otherwise the rating would be lowered by one star.')
@@ -567,5 +601,6 @@ def find_path(hospital, pnum, yr, target, table_rows):
         notes.append('Safety of Care stays in the bottom quarter of hospitals, which lowers the rating by one star, '
                      'so this path clears the cutoff for ' + str(reached + 1) + ' stars.')
     return {'ok': True, 'message': '', 'rows': rows, 'targets': targets, 'current': current,
-            'target': target, 'reached': reached, 'max_gain': max(r['Size of move'] for r in rows),
+            'target': target, 'reached': reached, 'max_gain': max(r['Gain in percentile rank'] for r in rows),
+            'min_pct': min_pct, 'grp': int(H['cnt_grp']),
             'note': ' '.join(notes)}
