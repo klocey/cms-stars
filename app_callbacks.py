@@ -33,7 +33,7 @@ leverage.warm_up()   # compute the engine baselines for the improvement path in 
 
 from app_data import (
     main_df, beds_max, what_if_df_2026, what_if_df_2027, HOSPITALS, beds, states, htypes, ctypes, latest_yr, latest_release_yr,
-    year_label,
+    year_label, MEASURE_DATE_FILES, MEASURE_PERIODS,
 )
 
 
@@ -1569,6 +1569,12 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
     df_table.dropna(how='all', axis=0, subset=['Value', 'Delta value', 
                                                'Percentile', 'Delta percentile', 
                                                ], inplace=True)
+
+    # Last column, for the years with measurement dates (MEASURE_DATE_FILES): the start
+    # and end of each measure's data
+    if yr1 in MEASURE_DATE_FILES:
+        df_table['Measurement period'] = (df_table['Measure']
+                                          .map(_measure_periods(domain, yr1)).fillna(''))
     
     if score_type == 'Standardized scores':  
         
@@ -2034,6 +2040,370 @@ def update_ts_hidden(restyle, fig, hidden):
         if i < len(labels) and labels[i]:
             (hidden.discard if v is True else hidden.add)(labels[i])
     return sorted(hidden)
+
+# ---------------------------------------------------------------------------
+# "Time series by measure": one panel per measure, below the measure time series.
+# Same data, colors, hover text and comparison set as that plot, with its own
+# Percentiles / Raw scores switch. Measures with fewer than MP_MIN_YEARS release
+# years of data for the hospital get no panel and are named in a note.
+# Columns = ceil(sqrt(panels)), at most MP_MAX_COLS, so the grid stays close to
+# square (e.g., 4 panels -> 2 x 2, 15 -> 4 x 4). Heights are fixed in px; widths
+# follow the window.
+# Each panel has short trend text (see _trend_lines) in a band at the top of its
+# plot area that the line never enters (the y range is stretched upward).
+# ---------------------------------------------------------------------------
+MP_MIN_YEARS     = 3     # fewest release years with data for a measure to get a panel
+# Trend-text rules (see _trend_lines). Sizes are in points: percentile points, or for
+# raw scores, percent of the panel's height (the hospital's lowest-to-highest range).
+MP_FLAT          = 1     # a year-to-year change smaller than this counts as no change
+MP_STRETCH       = 3     # a stretch spans at least this many year-to-year changes
+MP_MAX_STRETCHES = 2     # stretches named per panel
+MP_STABLE_RAW    = 10    # raw scores: "Stable" = all values within this many points
+MP_BIG_MOVE      = 10    # "Highly variable": reversals between moves of at least this size
+MP_SIZES         = [(10, 'Slight'), (20, 'Moderate'), (50, 'Large')]   # else 'Severe'
+MP_TEXT_CHARS    = {1: 80, 2: 50, 3: 40, 4: 30}       # longer trend texts go on two lines
+MP_TEXT_LINE_PX  = 15    # px per line of trend text (11-px font); tune by eye
+MP_TEXT_PAD_PX   = 11    # extra px in the clear band above the line
+MP_MAX_COLS      = 4
+MP_PANEL_PX      = {1: 320, 2: 280, 3: 250, 4: 230}   # plot-area height of a panel, by number of columns
+MP_TITLE_CHARS   = {1: 80, 2: 50, 3: 38, 4: 30}       # panel titles wrap after about this many characters
+MP_TITLE_LINE_PX = 16    # px per line of a panel title (12-px font); tune by eye
+MP_XTICK_PX      = 30    # x tick labels under each panel
+MP_MARGIN_BOTTOM = 60    # tick labels and x-axis title under the bottom row
+MP_MARGIN_LEFT   = 80
+MP_MARGIN_RIGHT  = 30
+
+
+def _measure_periods(domain, yr):
+    """{measure label: measurement period} for the domain's measures in release year yr
+    (from MEASURE_PERIODS). Columns sharing a label: the first one with a period."""
+    out = {}
+    for m, lab in zip(features.feature_dict[domain], features.feature_dict[domain + ' labels']):
+        p = MEASURE_PERIODS.get((yr, m))
+        if p and lab not in out:
+            out[lab] = p
+    return out
+
+
+@callback(
+    [Output('dates-table', 'children'),
+     Output('dates-note', 'children')],
+    Input('domain-select1', 'value'),
+)
+def update_dates_table(domain):
+    """Measurement periods of the domain's measures in each star-rating year with
+    dates (MEASURE_DATE_FILES), for the measures used in the latest year's ratings."""
+    if domain is None:
+        return None, None
+    in_latest = {m for ms in leverage.engine_domains(latest_yr).values() for m in ms}
+    yrs = sorted(MEASURE_DATE_FILES)
+    rows = []
+    pairs = list(zip(features.feature_dict[domain], features.feature_dict[domain + ' labels']))
+    for lab, cols in _group_by_label(pairs).items():
+        if not any(m in in_latest for m in cols):
+            continue
+        row = {'Measure': lab}
+        for y in yrs:
+            row[year_label(y)] = next((MEASURE_PERIODS[(y, m)] for m in cols
+                                       if (y, m) in MEASURE_PERIODS), '')
+        rows.append(row)
+    columns = [{'id': c, 'name': c} for c in ['Measure'] + [year_label(y) for y in yrs]]
+    table = dash_table.DataTable(
+        **DARK_TABLE_STYLE,
+        data=rows, columns=columns,
+        export_format="csv", page_action='none',
+        style_table={'maxHeight': '400px', 'overflowY': 'auto'},
+        style_cell={'padding': '5px', 'whiteSpace': 'normal', 'textAlign': 'center'},
+        style_cell_conditional=[{'if': {'column_id': 'Measure'}, 'width': '35%',
+                                 'textAlign': 'left'}],
+    )
+    note = f"Measures used in the {latest_yr} star ratings, with the start and end of their data."
+    return table, note
+
+
+def _label_series(cols, hospital, keep, hosp_df, is_pct):
+    """One measure label's series for the hospital, built as in
+    update_measure_timeseries: columns sharing the label are stitched into one
+    series (if a year appears in more than one, the first column's value is kept).
+    Returns a DataFrame with columns ['Release year', 'y', 'den_text']."""
+    parts = [
+        (_percentile_series(m, hospital, keep) if is_pct else _value_series(hosp_df, m))
+        .merge(_den_hover_series(m, hospital, keep), on='Release year', how='left')
+        for m in cols
+    ]
+    return (
+        pd.concat(parts, ignore_index=True)
+        .sort_values('Release year', kind='stable')
+        .drop_duplicates(subset='Release year', keep='first')
+    )
+
+
+def _trend_lines(cols, ts, is_pct):
+    """Up to three short lines of trend text for one panel, from the line the panel
+    shows. Sizes are in points: percentile points, or for raw scores, percent of the
+    panel's height (the hospital's lowest-to-highest range). Changes smaller than
+    MP_FLAT count as no change. Percentiles are higher = better; raw scores of
+    LOWER_IS_BETTER measures are lower = better.
+      Stretches (up to MP_MAX_STRETCHES, at least MP_STRETCH year-to-year changes each;
+      they may share an end year but not overlap; stable ones are chosen first, then
+      the longest monotonic ones):
+        stable: all values in one decile (percentiles) or within MP_STABLE_RAW points
+          (raw): "Stable in the top 10% since 2021",
+          "Stable in the 50th–60th percentile from 2022 to 2025"
+        monotonic: no change goes the other way: "Improving from 2022 to 2025",
+          "Declining since 2023"
+      Without a stretch: "Highly variable, no overall trend" (at least two reversals
+      between moves of MP_BIG_MOVE or more) or "No clear trend since 2021".
+      Last change (the latest year vs the year before): slight / moderate / large /
+      severe (MP_SIZES) improvement or decline, or "No change in 2027". When the two
+      latest changes go the same way and no stretch covers them:
+      "Declining since 2025"."""
+    ts = ts.sort_values('Release year')
+    years = ts['Release year'].astype(int).to_numpy()
+    raw = ts['y'].to_numpy(dtype=float)
+    better = -1 if (not is_pct and any(m in LOWER_IS_BETTER for m in cols)) else 1
+    if is_pct:
+        v = raw.copy()
+    else:
+        span = (raw.max() - raw.min()) or 1.0
+        v = better * raw / span * 100
+    d = np.diff(v)
+    s = np.where(np.abs(d) < MP_FLAT, 0, np.sign(d)).astype(int)
+    n = len(v)
+
+    def yrs(i, j):
+        return f" since {years[i]}" if j == n - 1 else f" from {years[i]} to {years[j]}"
+
+    # ---------- stretches: [i, j] are point indices, j - i = number of changes ----------
+    def longest(ok):
+        """Maximal windows [i, j] with ok(i, j), at least MP_STRETCH changes long."""
+        out = []
+        for i in range(n):
+            j = i
+            while j + 1 < n and ok(i, j + 1):
+                j += 1
+            if j - i >= MP_STRETCH and not any(a <= i and j <= b for a, b in out):
+                out.append((i, j))
+        return out
+
+    if is_pct:
+        dec = np.minimum(np.floor(raw / 10), 9)
+        stable = longest(lambda i, j: (dec[i:j + 1] == dec[i]).all())
+    else:
+        stable = longest(lambda i, j: v[i:j + 1].max() - v[i:j + 1].min() <= MP_STABLE_RAW)
+    up = longest(lambda i, j: (s[i:j] >= 0).all() and (s[i:j] > 0).any())
+    down = longest(lambda i, j: (s[i:j] <= 0).all() and (s[i:j] < 0).any())
+
+    chosen = []
+    def overlaps(i, j):
+        return any(max(i, a) < min(j, b) for a, b, _ in chosen)
+    for kind, group in (('stable', stable), ('mono', up + down)):
+        for i, j in sorted(group, key=lambda w: (w[1] - w[0], w[1]), reverse=True):
+            if len(chosen) < MP_MAX_STRETCHES and not overlaps(i, j):
+                chosen.append((i, j, kind))
+    chosen.sort()
+
+    lines = []
+    for i, j, kind in chosen:
+        if kind == 'stable':
+            if is_pct:
+                k = int(dec[i])
+                where = ("in the top 10%" if k == 9 else "in the bottom 10%" if k == 0
+                         else f"in the {10 * k}th–{10 * k + 10}th percentile")
+                lines.append(f"Stable {where}" + yrs(i, j))
+            else:
+                lines.append("Stable" + yrs(i, j))
+        else:
+            lines.append(('Improving' if (s[i:j] > 0).any() else 'Declining') + yrs(i, j))
+
+    if not chosen:
+        big = [x for x in np.sign(d[np.abs(d) >= MP_BIG_MOVE])]
+        reversals = sum(1 for a, b in zip(big, big[1:]) if a != b)
+        lines.append("Highly variable, no overall trend" if reversals >= 2
+                     else f"No clear trend since {years[0]}")
+
+    # ---------- last change ----------
+    if n >= 2 and years[-1] - years[-2] == 1:
+        last, c = years[-1], d[-1]
+        if s[-1] == 0:
+            lines.append(f"No change in {last}")
+        else:
+            size = next((w for lim, w in MP_SIZES if abs(c) < lim), 'Severe')
+            noun = 'improvement' if s[-1] > 0 else 'decline'
+            run2 = n >= 3 and years[-1] - years[-3] == 2 and s[-2] == s[-1]
+            covered = any(kind == 'mono' and j == n - 1 for _, j, kind in chosen)
+            if run2 and not covered:
+                verb = 'Improving' if s[-1] > 0 else 'Declining'
+                lines.append(f"{verb} since {years[-3]}")
+            else:
+                lines.append(f"{size} {noun} in {last}")
+    return lines
+
+
+def _fit_lines(lines, width):
+    """Trend-text lines joined with <br>; a line longer than `width` characters wraps."""
+    return '<br>'.join(part for line in lines for part in textwrap.wrap(line, width))
+
+
+@callback(
+    [
+        Output("data_report_plot5b", "children"),
+        Output("panel-note", "children"),
+    ],
+    [
+        Input("hospital-select1b", "value"),
+        Input("compare-select3", "value"),
+        Input("domain-select1", "value"),
+        Input("panel-score", "value"),
+        Input("option_hospitals", "children"),
+    ],
+)
+def update_measure_panels(hospital, compare, domain, score_type, option_hospitals):
+
+    if hospital is None or domain is None or score_type is None:
+        return None, None
+
+    keep = comparison_mask(hospital, compare, option_hospitals)
+    if keep is None:
+        return html.P(NO_FILTERED_MSG, style={'color': 'white', 'fontSize': 16}), None
+
+    hosp_df = main_df[main_df['Name and Num'] == hospital]
+    if hosp_df.empty:
+        return None, None
+
+    is_pct = (score_type == 'Percentiles')
+    y_hover = "Percentile: %{y:.1f}" if is_pct else "Score: %{y:.3f}"
+
+    # ---------- SERIES: measures with at least MP_MIN_YEARS years of data ----------
+    # Only measures used in the latest year's star ratings (as the what-if engine uses
+    # them; see leverage.engine_domains), e.g. no PSI-04 in 2027
+    in_latest = {m for ms in leverage.engine_domains(latest_yr).values() for m in ms}
+    series, texts, left_out, not_latest = {}, {}, [], []
+    for lab, cols in _group_by_label(_measure_label_pairs(domain, score_type)).items():
+        if not any((m[4:] if m.startswith('std_') else m) in in_latest for m in cols):
+            not_latest.append(lab)
+            continue
+        ts = _label_series(cols, hospital, keep, hosp_df, is_pct)
+        if ts.shape[0] >= MP_MIN_YEARS:
+            series[lab] = ts
+            texts[lab] = _trend_lines(cols, ts, is_pct)
+        else:
+            left_out.append(lab)
+
+    if not_latest and left_out:
+        note = (f"Measures not used in the {latest_yr} star ratings, and measures with fewer "
+                f"than {MP_MIN_YEARS} years of data for this hospital, are not shown.")
+    elif not_latest:
+        note = f"Measures not used in the {latest_yr} star ratings are not shown."
+    elif left_out:
+        note = f"Measures with fewer than {MP_MIN_YEARS} years of data for this hospital are not shown."
+    else:
+        note = None
+
+    n = len(series)
+    if n == 0:
+        return html.P("No measures in this domain can be shown (see the note below).",
+                      style={'color': 'white', 'fontSize': 16, 'padding': '10px 20px 0 20px'}), note
+
+    # ---------- GRID AND GEOMETRY ----------
+    n_cols = min(MP_MAX_COLS, int(np.ceil(np.sqrt(n))))
+    n_rows = -(-n // n_cols)                                  # ceiling
+    titles = [_wrap(lab, MP_TITLE_CHARS[n_cols]) for lab in series]
+    title_px = max(k for _, k in titles) * MP_TITLE_LINE_PX + 8
+    panel_px = MP_PANEL_PX[n_cols]
+    gap_px = MP_XTICK_PX + title_px                           # between rows: ticks + next row's titles
+    plot_px = n_rows * panel_px + (n_rows - 1) * gap_px
+    margin_top = title_px + 10
+
+    fig = make_subplots(
+        rows=n_rows, cols=n_cols,
+        subplot_titles=[t for t, _ in titles],
+        vertical_spacing=gap_px / plot_px if n_rows > 1 else 0,
+        horizontal_spacing=0.06 if n_cols > 1 else 0,
+    )
+
+    # ---------- TRACES (one panel per label) ----------
+    years = sorted({int(y) for ts in series.values() for y in ts['Release year']})
+    for i, (lab, ts) in enumerate(series.items()):
+        r, c = i // n_cols + 1, i % n_cols + 1
+        color = MEASURE_COLORS.get(lab)
+        fig.add_trace(
+            go.Scatter(
+                x=ts['Release year'].astype(int),
+                y=ts['y'],
+                mode='lines+markers',
+                name=lab,
+                showlegend=False,
+                line=dict(color=color),
+                marker=dict(color=color),
+                connectgaps=False,
+                hovertemplate=(f"<b>{lab}</b><br>"
+                               "Release year: %{x}<br>"
+                               f"{y_hover}"
+                               "%{customdata}"
+                               "<extra></extra>"),
+                customdata=ts['den_text'].fillna('').tolist(),
+            ),
+            row=r, col=c,
+        )
+
+    # ---------- AXES ----------
+    fig.update_xaxes(range=[years[0] - 0.5, years[-1] + 0.5], tickmode="linear", dtick=1,
+                     tickfont=dict(size=11))
+    texts = {lab: _fit_lines(t, MP_TEXT_CHARS[n_cols]) for lab, t in texts.items()}
+    # Top share of each panel kept clear for its text (as many lines as the longest text)
+    n_lines = max((t.count('<br>') + 1 for t in texts.values() if t), default=1)
+    band = (n_lines * MP_TEXT_LINE_PX + MP_TEXT_PAD_PX) / panel_px
+    for i, ts in enumerate(series.values()):
+        r, c = i // n_cols + 1, i % n_cols + 1
+        if is_pct:
+            lo, top = -3, 103
+        else:
+            ymin, ymax = float(ts['y'].min()), float(ts['y'].max())
+            pad = 0.05 * (ymax - ymin) if ymax > ymin else (0.05 * abs(ymax) or 1)
+            lo, top = ymin - pad, ymax + pad
+        fig.update_yaxes(range=[lo, lo + (top - lo) / (1 - band)], row=r, col=c)
+    if is_pct:
+        fig.update_yaxes(tickvals=[0, 25, 50, 75, 100])
+    for r in range(1, n_rows + 1):
+        fig.update_yaxes(title_text=TS_YLABELS.get(score_type, "Score"), row=r, col=1)
+    for c in range(1, n_cols + 1):
+        # Bottom panel of each column (the last row may be short)
+        bottom = n_rows if (n_rows - 1) * n_cols + c <= n else n_rows - 1
+        fig.update_xaxes(title_text="Release year", row=bottom, col=c)
+    for i in range(n, n_rows * n_cols):                       # empty cells
+        r, c = i // n_cols + 1, i % n_cols + 1
+        fig.update_xaxes(visible=False, row=r, col=c)
+        fig.update_yaxes(visible=False, row=r, col=c)
+
+    height_px = margin_top + plot_px + MP_MARGIN_BOTTOM
+    fig.update_layout(
+        paper_bgcolor='#4d4d4d',
+        template="plotly_dark",
+        showlegend=False,
+        height=height_px,       # the figure is exactly as tall as its box (style below)
+        margin=dict(l=MP_MARGIN_LEFT, r=MP_MARGIN_RIGHT, t=margin_top, b=MP_MARGIN_BOTTOM,
+                    autoexpand=False),
+    )
+    fig.update_annotations(font_size=12)                      # panel titles
+
+    # Trend text in the clear band at the top of each panel (axes are numbered
+    # row by row, matching the panel order)
+    for i, lab in enumerate(series):
+        if not texts.get(lab):
+            continue
+        k = '' if i == 0 else str(i + 1)
+        fig.add_annotation(text=texts[lab], xref=f'x{k} domain', yref=f'y{k} domain',
+                           x=0.02, y=0.99, xanchor='left', yanchor='top', showarrow=False,
+                           font=dict(size=11, color='white'), bgcolor='#262626', borderpad=2)
+
+    graph = dcc.Graph(
+        id="measure-panels-graph",
+        figure=fig,
+        config={"responsive": True, "modeBarButtonsToRemove": ["toImage"]},   # download via the "Download figure (PNG)" button
+        style={"height": f"{height_px}px"},
+    )
+    return graph, note
 
 
 # ---------------------------------------------------------------------------
@@ -2533,7 +2903,7 @@ def update_domains_timeseries(hospital, score_type, n_clicks, compare, option_ho
 # assets/download_figure.js (function figures.download), which maps each button to
 # its graph and file name.
 # ---------------------------------------------------------------------------
-for _button in ['dl-domain-ts', 'dl-measure-ts', 'dl-trend', 'dl-funnel']:
+for _button in ['dl-domain-ts', 'dl-measure-ts', 'dl-measure-panels', 'dl-trend', 'dl-funnel']:
     clientside_callback(ClientsideFunction(namespace='figures', function_name='download'),
                         Output(_button, 'title'),      # nothing is changed; an output is required
                         Input(_button, 'n_clicks'),

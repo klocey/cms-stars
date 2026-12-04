@@ -15,9 +15,11 @@ The paper describes the app as of the 2024 release. The code here has been updat
 - **Choose a hospital and a comparison set.** Filter peer hospitals by hospital type, ownership type, US state or territory, and number of beds. A map shows the filtered hospitals.
 - **Summary view.** Star rating, summary score, and peer group for the chosen hospital and release year.
 - **Scores across domains.** Compare the hospital's domain scores (Mortality, Safety of Care, Readmission, Patient Experience, Timely and Effective Care) against the filtered hospitals or against the hospitals in its CMS peer group.
-- **Examine individual measures.** Measure-level standardized scores, raw scores, and percentiles, including time series across release years.
+- **Examine individual measures.** Measure-level standardized scores, raw scores, and percentiles, including time series across release years. Changes from the prior year are color-coded (green = improved, red = worsened); for raw scores of measures where a lower value is better, percentiles are inverted so that a higher percentile is always better.
 - **Prospective estimates.** The most recent year in the data is an estimate of the upcoming release, made by applying the CMS methodology to data that have already been published.
 - **What-if analysis.** Edit a hospital's measure values and recalculate its rating for the latest release year or the upcoming one.
+- **Improvement path.** For a target star rating and a minimum percentile among hospitals with that rating, find a realistic set of measure improvements that may reach it, and confirm it with the what-if engine. The path is a starting point for the hospital's own clinical and operations experts to review and adjust.
+- **Explain performance changes.** Explains why the hospital's summary score changed from the prior year to the predicted year, in up to six parts with a summary, ending with a path to improvement. The pop-up can be downloaded as an HTML report.
 - **Download data.** Export the compiled dataset as a CSV file.
 
 ### How the star ratings are calculated (brief)
@@ -100,7 +102,12 @@ Defines the callbacks, which are the functions that update the page when a user 
 
 <details><summary>leverage.py</summary>
 
-The analysis behind the "Improvement path" pop-up: for a chosen hospital, year and target star rating, it finds a balanced, prioritized set of measure improvements that would reach the target: similar-sized moves spread across measures (as few as keep moves to about 20 percentile points; at most 10 measures unless more are needed), starting with those that help the summary score most and are supported by evidence. A move's size is the larger of its percentile gain and its change in standard deviations (1 SD = 34 percentile points); moves are at least 5 and at most 33 points, or up to 50 where the hospital has held that percentile before. Evidence comes from the hospital's best standing in any year so far, what similar hospitals typically achieve (median regression), and the standing the better-performing 10% of hospitals starting near the same level reached one year later. Star cutoffs come from the what-if engine's own results (computed in the background at startup). Its domain measure lists must match `what_if_fxn.py`; a built-in check stops the analysis if they don't.
+The analysis behind the "Improvement path" pop-up and part 6 of the "Explain performance changes" pop-up. For a chosen hospital, year, target star rating and minimum percentile (10 to 100), it finds a set of measure improvements that may reach a summary score at or above that percentile among the hospitals in the same peer group with the target rating. Improvements are spread evenly across measures (as few measures as keep each improvement to about 25 points in percentile rank; at most 10 measures unless more are needed), starting with the measures that raise the summary score most. Only realistic improvements are used: each target is no better than the hospital's own best percentile rank on the measure in any year so far or the score typical of hospitals with the same type, ownership and number of beds (median regression), whichever is higher, and no better than the rank that the top 10% of hospitals starting within 10 percentile points of the hospital's rank reached one year later, in past years of data (measures with fewer than 30 such hospitals are not changed). Behind the scenes, each improvement is also limited in size (at least 5 percentile points; at most 33, or 50 where the hospital has held that rank before), with improvements near the top or bottom of a measure counted as larger than their gain in percentile rank. Star cutoffs and peer percentiles come from the what-if engine's own results for the unchanged data (`dataframe_data/engine_baselines.pkl`, or computed in the background at startup). Its domain measure lists must match `what_if_fxn.py`; a built-in check stops the analysis if they don't.
+</details>
+
+<details><summary>explain.py</summary>
+
+The analyses behind the "Explain performance changes" pop-up, which explains why a hospital's summary score changed from the prior year to the predicted year: worsening (or improvement) of measures it historically did well (or not well) on; retired and new measures; volume (denominators) and chance; the Safety of Care star reduction; and the new national baseline for infection measures. The pop-up's sixth part, a path to improvement, comes from `leverage.py`: below 5 stars, to the 50th percentile of hospitals with the next star rating; 5 stars below the 50th percentile of 5-star hospitals, to their 90th percentile; otherwise not shown. The pop-up's text and tables are built in `app_callbacks.py`.
 </details>
 
 <details><summary>what_if_fxn.py</summary>
@@ -119,18 +126,22 @@ Pickled pandas DataFrames used by the app:
 
 - `hosp_stars_dat_from_<Month>_<Year>.pkl`: the compiled hospital-level dataset across release years, including the prospective estimates for the upcoming year. The suffix records when the dataset was compiled.
 - `<year>_data_for_whatifs.pkl`: measure-level input data for the what-if analyses, one file for each year offered in the what-if tool.
+- `engine_baselines.pkl`: the what-if engine's results for the unchanged data in each what-if year (star cutoffs and peer percentiles for the improvement path), made by `generate_engine_baselines.py` in the stars-data-builder repository. `leverage.py` uses it only when it matches the data; otherwise it computes the results at startup.
+- `Hospitals_With_Star_Reduction_<Year><Month>.csv`: hospitals whose predicted star rating is lowered by the Safety of Care rule (part 4 of the "Explain performance changes" pop-up).
 </details>
 
 <details><summary>assets/</summary>
 
-Files used to style the interface. Dash loads the `.css` files here automatically, in alphabetical order. All except `00_bootstrap.min.css`, `01_codepen_bWLwgP.css`, `RUSH_full_color.jpg` and `custom_styles.css` were obtained from another open-source Plotly Dash app (https://github.com/plotly/dash-sample-apps/tree/main/apps/dash-clinical-analytics/assets).
+Files used to style the interface. Dash loads the `.css` files here automatically, in alphabetical order. All except `00_bootstrap.min.css`, `01_codepen_bWLwgP.css`, `RUSH_full_color.jpg`, `RUSH_full_color_dark.jpg`, `custom_styles.css`, `download_figure.js` and `download_report.js` were obtained from another open-source Plotly Dash app (https://github.com/plotly/dash-sample-apps/tree/main/apps/dash-clinical-analytics/assets).
 
 - `00_bootstrap.min.css`: Bootstrap 5.3.3 (https://getbootstrap.com/), the style framework used by the Dash Bootstrap Components (buttons, switches, pop-ups). It is served from here instead of an outside CDN; the `00_` prefix makes it load before the other stylesheets.
 - `01_codepen_bWLwgP.css`: a local copy of the Dash style guide stylesheet (https://codepen.io/chriddyp/pen/bWLwgP.css), which the app previously loaded from codepen. It loads after Bootstrap and before `base.css`, an edited version of the same stylesheet.
 - `Acumin-BdPro.otf`: an OpenType font file.
 - `base.css`, `clinical-analytics.css`, `custom_styles.css`: cascading style sheets (CSS), which set the appearance of the page.
 - `resizing.js`: a small JavaScript file used for resizing.
-- `plotly_logo.png`, `RUSH_full_color.jpg`: logo images.
+- `download_figure.js`: the "Download figure (PNG)" buttons in the "Examine measure domains" and "Examine individual measures" pop-ups.
+- `download_report.js`: the "Download report (HTML)" button in the "Explain performance changes" pop-up; saves the pop-up as one self-contained HTML file.
+- `plotly_logo.png`, `RUSH_full_color.jpg`, `RUSH_full_color_dark.jpg`: logo images (the dark version is used in the banner of the dark theme).
 </details>
 
 <details><summary>Procfile</summary>

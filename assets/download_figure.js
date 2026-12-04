@@ -10,6 +10,7 @@ window.dash_clientside = Object.assign({}, window.dash_clientside, {
             var FIGS = {
                 'dl-domain-ts':  ['domain-ts-graph',  'domain_scores_over_time'],
                 'dl-measure-ts': ['measure-ts-graph', 'measure_scores_over_time'],
+                'dl-measure-panels': ['measure-panels-graph', 'measure_scores_by_measure'],
                 'dl-trend':      ['trend-graph',      'score_and_volume_over_time'],
                 'dl-funnel':     ['funnel-graph',     'score_vs_volume']
             };

@@ -738,6 +738,33 @@ def create_layout(app):
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),
 
+                                # ---------- Time series by measure (one panel per measure) ----------
+                                html.Hr(),
+                                html.Div([
+                                    html.H5("Time series by measure",
+                                           style={'color': 'white', 'display': 'block',
+                                                  'padding': '15px 20px 0 20px'}),
+                                    dbc.RadioItems(
+                                        id="panel-score",
+                                        className="btn-group compare-switch",
+                                        inputClassName="btn-check",
+                                        labelClassName="btn btn-outline-primary",
+                                        labelCheckedClassName="active",
+                                        options=[{"label": i, "value": i} for i in ['Percentiles', 'Raw scores']],
+                                        value='Percentiles',
+                                        style={'margin': '10px 0 0 20px'},
+                                        ),
+                                    html.Div(id="data_report_plot5b"),
+                                    dbc.Button("Download figure (PNG)", id="dl-measure-panels", n_clicks=0, size="sm",
+                                               style={"margin-top": "8px", "font-size": 13}),
+                                    # Measures left out of the panels (fewer than MP_MIN_YEARS years of data)
+                                    html.P(id='panel-note',
+                                           style={'fontSize': 14, 'color': 'white',
+                                                  'padding': '0 20px 15px 20px', 'margin': 0}),
+                                    ],
+                                    style={'backgroundColor': '#4d4d4d'},
+                                    ),
+
                                 # ---------- Score and volume over time (one measure) ----------
                                 html.Hr(),
                                 html.Div([
@@ -848,6 +875,20 @@ def create_layout(app):
                                 html.P(id='funnel-note',
                                        style={'fontSize': 14, 'color': 'white',
                                               'padding': '0 20px 15px 20px', 'margin': 0}),
+                                    ],
+                                    style={'backgroundColor': '#4d4d4d'},
+                                    ),
+
+                                # ---------- Measurement periods (all star-rating years with dates) ----------
+                                html.Hr(),
+                                html.Div([
+                                    html.H5("Measurement periods",
+                                           style={'color': 'white', 'display': 'block',
+                                                  'padding': '15px 20px 0 20px'}),
+                                    html.P(id='dates-note',
+                                           style={'fontSize': 14, 'color': 'white',
+                                                  'padding': '0 20px', 'margin': 0}),
+                                    html.Div(id='dates-table', style={'padding': '10px 20px 15px 20px'}),
                                     ],
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),

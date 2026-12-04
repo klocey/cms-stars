@@ -173,7 +173,7 @@ feature_dict['Mortality labels'] = [
     'COPD 30-Day Mortality Rate',
     'AMI 30-Day Mortality Rate',
     'CABG 30-Day Mortality Rate',
-    'PSI-04, Death Rate, Surg. Inpatients w/ STCs',
+    'PSI-04, Death Rate per 1,000, Surg. Inpatients w/ STCs',
     ]
 
 

@@ -39,3 +39,32 @@ ctypes = ['NaN' if x is np.nan else x for x in ctypes]
 
 domains = ['Patient Experience', 'Readmission', 'Mortality', 
            'Safety of Care', 'Timely and Effective Care']
+
+
+############################ MEASUREMENT PERIODS ##############################
+# Start and end dates of the data behind each measure, by star-rating year. Each year's
+# ratings use one Care Compare refresh: 2025 Stars the October 2024 refresh; 2026 Stars
+# the October 2025 refresh (published November 2025); 2027 (predicted) the October 2026
+# refresh (published November 2026).
+MEASURE_DATE_FILES = {
+    2025: 'dataframe_data/measure_dates/2024_10_measure_dates.csv',
+    2026: 'dataframe_data/measure_dates/2025_11_measure_dates.csv',
+    2027: 'dataframe_data/measure_dates/2026_11_measure_dates.csv',
+}
+
+# Measure IDs in those files that differ from the app's column names
+_DATE_ID_FIX = {'PSI_04': 'PSI_4_SURG_COMP', 'PSI_90': 'PSI_90_SAFETY', 'OP_18b': 'OP_18B',
+                'OP-8': 'OP_8', 'OP-10': 'OP_10', 'OP-13': 'OP_13',
+                **{f'HAI_{k}_SIR': f'HAI_{k}' for k in range(1, 7)}}
+
+# (release year, measure column) -> period, e.g. (2027, 'MORT_30_HF') -> 'Jul 2022 – Jun 2025'
+MEASURE_PERIODS = {}
+for _yr, _path in MEASURE_DATE_FILES.items():
+    _d = pd.read_csv(_path, dtype=str)
+    for _mid, _start, _end in zip(_d['Measure ID'], _d['Start Date'], _d['End Date']):
+        _start = pd.to_datetime(_start, format='%m/%d/%Y', errors='coerce')
+        _end = pd.to_datetime(_end, format='%m/%d/%Y', errors='coerce')
+        if pd.isna(_start) or pd.isna(_end):
+            continue
+        _mid = str(_mid).strip()
+        MEASURE_PERIODS[(_yr, _DATE_ID_FIX.get(_mid, _mid))] = f"{_start:%b %Y} – {_end:%b %Y}"
